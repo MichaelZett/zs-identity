@@ -1,5 +1,6 @@
 package de.zettsystems.identity.application;
 
+import de.zettsystems.identity.domain.UserAccount;
 import de.zettsystems.identity.testsupport.AbstractIdentityIntegrationTest;
 import de.zettsystems.identity.values.ScopedRole;
 import de.zettsystems.identity.values.UserAccountDto;
@@ -65,9 +66,39 @@ class SecondLevelCacheIT extends AbstractIdentityIntegrationTest {
         long other = newAccount();
         List<UserAccountDto> first = accounts.findAllById(List.of(account, other));
 
-        List<UserAccountDto> again = once(() -> accounts.findAllById(List.of(account, other)));
+        List<UserAccountDto> again = withoutStatement(() -> accounts.findAllById(List.of(account, other)));
 
         assertThat(again).containsExactlyInAnyOrderElementsOf(first).hasSize(2);
+    }
+
+    /**
+     * The parts of a page ask for different accounts: each set was a query of its own, even with every account in
+     * the cache already (orgaapp 2026-12: three statements on almost every page).
+     */
+    @Test
+    void accountsCachedByEarlierLookupsNeedNoStatementInAnotherSet() {
+        long other = newAccount();
+        accounts.findAllById(List.of(account));
+        accounts.findAllById(List.of(other));
+
+        List<UserAccountDto> together = withoutStatement(() -> accounts.findAllById(List.of(other, account, other)));
+
+        assertThat(together).extracting(UserAccountDto::id).containsExactly(other, account);
+        assertThat(codes(together.get(1))).contains("SYSTEM_ADMIN");
+    }
+
+    @Test
+    void onlyTheAccountsMissingInTheCacheAreQueried() {
+        long other = newAccount();
+        accounts.findAllById(List.of(account));
+        entityManagerFactory.unwrap(SessionFactory.class).getCache().evictEntityData(UserAccount.class, other);
+        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        statistics.clear();
+
+        List<UserAccountDto> both = accounts.findAllById(List.of(account, other));
+
+        assertThat(both).extracting(UserAccountDto::id).containsExactly(account, other);
+        assertThat(statistics.getPrepareStatementCount()).as("statements").isEqualTo(1);
     }
 
     @Test
@@ -92,13 +123,19 @@ class SecondLevelCacheIT extends AbstractIdentityIntegrationTest {
         assertThat(accounts.findAllById(List.of(account))).isEmpty();
     }
 
-    /** Runs the lookup and expects it to run no statement at all. */
+    /** Runs the lookup and expects it to run no statement at all, answered by the query cache. */
     private <T> T once(Supplier<T> lookup) {
+        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        T result = withoutStatement(lookup);
+        assertThat(statistics.getQueryCacheHitCount()).as("query cache hits").isPositive();
+        return result;
+    }
+
+    private <T> T withoutStatement(Supplier<T> lookup) {
         Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
         statistics.clear();
         T result = lookup.get();
         assertThat(statistics.getPrepareStatementCount()).as("statements").isZero();
-        assertThat(statistics.getQueryCacheHitCount()).as("query cache hits").isPositive();
         return result;
     }
 

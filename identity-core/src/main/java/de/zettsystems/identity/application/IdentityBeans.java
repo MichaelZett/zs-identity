@@ -90,7 +90,7 @@ public class IdentityBeans {
                                           EntityManager entityManager) {
         return new UserAccountServiceImpl(userRepository, roleRepository, passwordHasher,
                 properties, clock, authenticationRefresher, events,
-                new AccountSearch(entityManager, properties.search()));
+                new AccountSearch(entityManager, properties.search()), entityManager);
     }
 
     /** The daily token cleanup run; can be switched off through {@code zs.identity.token-cleanup.enabled}. */

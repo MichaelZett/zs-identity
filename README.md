@@ -765,13 +765,17 @@ make every existing installation fail validation.
 ### Second-level cache
 
 `UserAccount` with its role assignments, `RoleAssignment` and `Role` with its
-authorities are `@Cacheable`, and the two lookups that turn accounts into DTOs
-(`UserAccountService#findById`, `#findAllById`) are cacheable queries. Nothing
-happens unless the application switches on Hibernate's second-level and query
-cache (`hibernate.cache.use_second_level_cache`, `use_query_cache` and a region
-factory such as `hibernate-jcache` with Caffeine); then a page that asks for the
-same accounts several times needs one statement instead of one per call. Every
-change through the building block evicts what it touches. Writing to the
+authorities are `@Cacheable`. `UserAccountService#findById` is a cacheable
+query; `#findAllById` takes every account it finds in the cache from there and
+asks one statement for the rest, so a page whose parts ask for different sets of
+accounts needs none once they are cached. Nothing happens unless the application
+switches on Hibernate's second-level and query cache
+(`hibernate.cache.use_second_level_cache`, `use_query_cache` and a region factory
+such as `hibernate-jcache` with Caffeine); without it `#findAllById` stays one
+statement. Let the regions expire after the last read rather than after the
+write: a cached collection holds only ids, and one that outlives its entities
+makes Hibernate load them one by one. Every change through the building block
+evicts what it touches. Writing to the
 `identity` tables past Hibernate (SQL by hand, `JdbcTemplate`) leaves the cache
 stale until it is evicted or the application restarts. With `hibernate-jcache`
 on the classpath Hibernate switches the second-level cache on by itself; set

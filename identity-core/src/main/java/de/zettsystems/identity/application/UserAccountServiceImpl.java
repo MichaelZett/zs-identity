@@ -14,12 +14,17 @@ import de.zettsystems.identity.values.IdentityProperties;
 import de.zettsystems.identity.values.PasswordChanged;
 import de.zettsystems.identity.values.Scope;
 import de.zettsystems.identity.values.UserAccountDto;
+import jakarta.persistence.Cache;
+import jakarta.persistence.EntityManager;
 import org.jspecify.annotations.Nullable;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -39,6 +44,7 @@ class UserAccountServiceImpl implements UserAccountService {
     private final AuthenticationRefresher authenticationRefresher;
     private final ApplicationEventPublisher events;
     private final AccountSearch accountSearch;
+    private final EntityManager entityManager;
 
     UserAccountServiceImpl(UserAccountRepository userRepository,
                            RoleRepository roleRepository,
@@ -47,7 +53,8 @@ class UserAccountServiceImpl implements UserAccountService {
                            Clock clock,
                            AuthenticationRefresher authenticationRefresher,
                            ApplicationEventPublisher events,
-                           AccountSearch accountSearch) {
+                           AccountSearch accountSearch,
+                           EntityManager entityManager) {
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.passwordHasher = passwordHasher;
@@ -56,6 +63,7 @@ class UserAccountServiceImpl implements UserAccountService {
         this.authenticationRefresher = authenticationRefresher;
         this.events = events;
         this.accountSearch = accountSearch;
+        this.entityManager = entityManager;
     }
 
     @Override
@@ -84,7 +92,25 @@ class UserAccountServiceImpl implements UserAccountService {
         if (ids.isEmpty()) {
             return List.of();
         }
-        return userRepository.findAllWithRolesByIdIn(ids).stream()
+        // Cached accounts need no statement, the others come in one: the query cache alone answers only the very
+        // same set of ids. Without a second-level cache nothing is contained, and it stays the one query.
+        Cache cache = entityManager.getEntityManagerFactory().getCache();
+        Map<Long, UserAccount> found = new HashMap<>();
+        List<Long> missing = new ArrayList<>();
+        for (Long id : new LinkedHashSet<>(ids)) {
+            UserAccount cached = cache.contains(UserAccount.class, id) ? entityManager.find(UserAccount.class, id) : null;
+            if (cached == null) {
+                missing.add(id);
+            } else {
+                found.put(id, cached);
+            }
+        }
+        if (!missing.isEmpty()) {
+            userRepository.findAllWithRolesByIdIn(missing).forEach(account -> found.put(Objects.requireNonNull(account.getId(), "account.id"), account));
+        }
+        return new LinkedHashSet<>(ids).stream()
+                .map(found::get)
+                .filter(Objects::nonNull)
                 .map(UserAccountMapper::toDto)
                 .toList();
     }
