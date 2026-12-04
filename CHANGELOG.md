@@ -5,6 +5,21 @@ Notable changes to zs-identity. The format follows
 [SemVer](https://semver.org/). On release, `## Unreleased` is renamed to
 `## <version> - <date>`.
 
+## 1.8.1 - 2026-12-04
+
+### Changed
+- `UserAccountService#findAllById` takes accounts that are in the second-level
+  cache from there and queries only the rest, in one statement. Before, every
+  new set of ids was a statement of its own, though each account was cached; an
+  application whose page parts ask for different accounts saved three
+  statements per page. Without a second-level cache it stays the one query.
+  The result now follows the order of the ids asked for, without duplicates.
+- Spring Boot 4.1.2 -> 4.1.3, Vaadin 25.3.5 -> 25.3.7.
+
+### Build
+- Gradle wrapper 9.9.3. Spring Boot 4.2.0 and Karibu Testing 2.8.0 wait for a
+  release of their own.
+
 ## 1.8.0 - 2026-11-19
 
 ### Added
